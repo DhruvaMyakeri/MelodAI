@@ -162,12 +162,64 @@ MelodAI/
 
 ## Academic References
 
-- Tymoczko, D. (2006). *The Geometry of Music.* — Voice leading minimization, contrary motion, parallel motion correction.
-- Lerdahl, F. (2001). *Tonal Pitch Space.* — Tension-relaxation hierarchy, density budget shaping.
-- Huron, D. (2006). *Sweet Anticipation.* — Stepwise motion preference, post-leap reversal, melodic arch.
-- Narmour, E. (1990). *The Analysis and Cognition of Basic Melodic Structures.* — Implication-realization model.
-- Todd, N. (1992). *The Dynamics of Dynamics.* — Phrase-end ritardando, expressive timing.
-- Pearce, M. & Wiggins, G. (2006). *Expectation in Melody.* — Interval probability weighting.
+Each paper directly informed a specific implemented system in the pipeline.
+
+---
+
+**Tymoczko, D. (2006). "The Geometry of Musical Chords." *Science*, 313(5783), 72-74.**
+DOI: https://doi.org/10.1126/science.1126287
+
+Implemented as:
+- `optimize_voice_leading()` in `expert_arranger.py`: for each harmony note in chord N+1, the closest pitch (including octave alternatives) to any voice in chord N is selected, minimizing total semitone displacement across the transition.
+- Parallel 5th and parallel octave detection: if two voices move in the same direction by the same interval class (0 or 7 semitones), the offending harmony voice is re-voiced by one octave.
+- Contrary motion preference: a scoring bonus (+5) is applied in `assign_roles()` when the melody candidate moves in the opposite direction to the bass.
+
+---
+
+**Lerdahl, F. (2001). *Tonal Pitch Space*. Oxford University Press.**
+Link: https://global.oup.com/academic/product/tonal-pitch-space-9780195058345
+
+Implemented as:
+- `compute_tension()` in `expert_arranger.py`: computes a [0-1] tension score for each chord cluster by detecting the presence of a tritone (+0.30), leading tone (+0.20), dominant root (+0.15), and non-diatonic pitches (+0.05 each).
+- Tension-aware density budget in `enforce_density_budget()`: high-tension chords (score >= 0.8) receive +2 additional note slots; low-tension resolved chords (score <= 0.3) receive -1, creating the natural swell-and-release of real performances.
+- Leading tone preservation: the 7th scale degree is assigned priority 0 in the dropout hierarchy and is never deleted regardless of budget pressure.
+
+---
+
+**Huron, D. (2006). *Sweet Anticipation: Music and the Psychology of Expectation*. MIT Press.**
+DOI: https://doi.org/10.7551/mitpress/6575.001.0001
+
+Implemented as:
+- Refined stepwise motion scoring in `assign_roles()`: 0-2 semitones = +15 bonus, 3 semitones = +8, 4-5 semitones = +3, beyond 5 = no bonus. Derived from Huron's corpus finding that ~75% of all melodic intervals are unisons or steps.
+- Post-leap reversal rule: after a melodic leap larger than 5 semitones, the system adds a +10 bonus for notes moving in the opposite direction, eliminating the "keeps climbing forever" artifact.
+- Melodic arch shaping: within each phrase, ascending notes receive a +3 bonus in the first 3 notes (rising phase) and descending notes receive +3 after note index 6 (falling phase).
+
+---
+
+**Narmour, E. (1990). *The Analysis and Cognition of Basic Melodic Structures: The Implication-Realization Model*. University of Chicago Press.**
+
+Implemented as:
+- Process/Reversal two-state machine in `assign_roles()`: a small previous interval (<=4 semitones) implies continuation in the same direction (+5 bonus); a large previous interval (>=6 semitones) implies a reversal in direction (+7 bonus).
+- Registral return pull: after any leap larger than 5 semitones, notes that are closer to the phrase's home register (the median pitch of the first 3 melody notes) receive a +5 bonus, preventing melodies from drifting endlessly into extreme registers.
+
+---
+
+**Todd, N.P. (1992). "The Dynamics of Dynamics: A Model of Musical Expression." *Journal of the Acoustical Society of America*, 91(6), 3540-3550.**
+DOI: https://doi.org/10.1121/1.402843
+
+Implemented as:
+- Phrase-end ritardando in `apply_todd_phrasing()` in `to_midi.py`: the last 3-4 notes before every phrase boundary have their durations stretched with a cubic deceleration curve (x1.18, x1.14, x1.08, x1.0), the most recognizable "human performer" artifact.
+- Phrase-internal acceleration: the 4 notes approaching the highest-velocity (climax) note in each phrase have their timing nudged 6ms early, simulating the physical "leaning into the peak."
+- Extended phrase-end decay: the final note of each phrase receives an additional +0.3s resonance tail on top of the role-based decay, signaling closure.
+
+---
+
+**Pearce, M.T. & Wiggins, G.A. (2006). "Expectation in Melody: The Influence of Context and Learning." *Music Perception*, 23(5), 377-405.**
+DOI: https://doi.org/10.1525/mp.2006.23.5.377
+
+Implemented as:
+- Interval probability lookup table in `assign_roles()`: each melody candidate's contour bonus is multiplied by a probability weight derived from Pearce & Wiggins' empirical distribution (unison: 0.16, minor 2nd: 0.14, major 2nd: 0.20, minor 3rd: 0.10, major 3rd: 0.08, perfect 4th: 0.07), scaling the reward proportional to how statistically natural each interval is.
+- Surprise suppression: a -10 penalty is applied to any melody candidate that would create a tritone (6 semitones) or major 7th (11 semitones) from the previous melody note, unless that interval is an explicit chord tone of the detected key's current harmony.
 
 ---
 
