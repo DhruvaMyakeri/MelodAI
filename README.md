@@ -1,130 +1,176 @@
-# 🎧 Audio Instrument Intelligence System
+# MelodAI
 
-A deep learning system that analyzes audio files to detect instruments and extract meaningful audio features over time.
-
----
-
-## 🚀 Overview
-
-This project converts raw audio into a structured, time-based representation:
-
-Audio → Segments → Instrument Detection + Feature Extraction → Timeline
-
-Unlike basic classifiers, this system works on **real songs with multiple overlapping instruments**.
+An offline, rule-based pipeline that converts raw audio into expressive, humanized MIDI performances for a chosen instrument. No cloud APIs. No LLMs. Runs entirely on local CPU or GPU.
 
 ---
 
-## 🔥 Key Features
+## What It Does
 
-- 🎵 Multi-instrument detection using deep learning (ResNet18)
-- 🧠 Trained with **audio mixing** to simulate real-world music
-- 📊 Sliding window segmentation (temporal analysis)
-- 🎧 Audio feature extraction:
-  - MFCC (timbre)
-  - Tempo (BPM)
-  - Energy (loudness)
-  - Spectral centroid (brightness)
-  - Chroma (pitch distribution)
-- 📈 Visualization:
-  - Instrument heatmap
-  - Timeline analysis
+Given an MP3, MelodAI produces a MIDI file that sounds like a trained musician arranged the song for that instrument — not a mechanical transcription, but a real performance with phrasing, dynamics, and voice leading.
+
+The system applies a layered chain of music theory heuristics sourced from academic literature (Tymoczko, Lerdahl, Huron, Narmour, Todd, Pearce & Wiggins) to make decisions the same way a human arranger would.
 
 ---
 
-## 🧠 Model Architecture
+## Pipeline Overview
 
-- Backbone: ResNet18 (modified for 1-channel input)
-- Input: Mel Spectrogram (128 × 128)
-- Output: Multi-label classification (28 instruments)
+```
+Input MP3
+    |
+    v
+Stage 0: Vocal Suppression
+    Facebook Demucs (htdemucs, --two-stems vocals)
+    Strips the vocal track before any pitch extraction begins.
+    Outputs: no_vocals.wav
+    |
+    v
+Stage 1: Neural Extraction  [prepare_for_llm.py]
+    - Spotify Basic Pitch: neural AMT extracts raw note events (onset, offset, pitch, velocity)
+    - Dynamic confidence thresholding per instrument (strict for monophonic, loose for polyphonic)
+    - Librosa: chromagram, tempo, MFCC, spectral features extracted over sliding 3s windows
+    - PyTorch CNN classifier: per-segment instrument detection using a trained ResNet18
+    - Krumhansl-Schmuckler algorithm: detects global key from averaged chromagram (Pearson correlation)
+    Outputs: llm_input.json  (notes, features, detected_key per segment)
+    |
+    v
+Stage 2: Arrangement Engine  [expert_arranger.py]
+    Gate 0:  Deduplication (set-based hash on onset + pitch)
+    Gate 1:  Frequency band filter — hard MIDI range cutoffs per instrument physical limits
+    Stage 1: Gap-tying and phrase boundary detection (phrase_start tags on >0.5s rests)
+    Stage 2: Velocity-scaled quantization to librosa beat grid
+    Stage 3: 50ms temporal clustering into chord events
+    Stage 4: V4 Role Assignment Engine
+             - Huron (2006): stepwise motion preference, post-leap reversal, melodic arch shaping
+             - Narmour (1990): process/reversal two-state machine, registral return pull
+             - Pearce & Wiggins (2006): interval probability weighting, surprise suppression
+             - Tymoczko (2006): contrary motion preference
+    Stage 5: Diatonic voice leading + ruthless chromatic purge (music21 chord analysis)
+    Stage 6: Tymoczko voice leading optimizer
+             - Minimizes semitone distance across consecutive chord pairs
+             - Detects and corrects parallel 5ths and octaves
+    Stage 7: Lerdahl tension-aware density budget
+             - Per-chord tension score (tritone, leading tone, dominant detection)
+             - High tension: budget expands. Low tension: budget contracts.
+             - Leading tone (scale degree 7) is never deleted regardless of budget pressure
+    Outputs: arranged.json  (notes with roles, phrase tags, hand assignments)
+    |
+    v
+Stage 3: Expressive MIDI  [to_midi.py]
+    - Instrument GM patch mapping
+    - Todd (1992): phrase-end ritardando (cubic deceleration on last 3-4 notes)
+    - Todd (1992): pre-climax timing rush (-6ms toward peak velocity note)
+    - Todd (1992): extended phrase-end decay (+0.3s ring-out on final phrase note)
+    - Instrument-specific timing micro-offsets (Piano: +-10ms drift, Sitar: +25ms pull-back)
+    - Tempo-aware beat accents (beat 1 = +8 velocity, off-beat = -5)
+    - Phrase re-attack (+5 velocity boost on phrase_start notes)
+    - Role-based acoustic decay (Melody +0.6s, Bass +0.4s, Harmony +0.3s)
+    - Humanization jitter (+-10 velocity per note)
+    Outputs: output.mid
+    |
+    v
+Stage 4: Synchronized Playback  [play_audio.py]
+    Dual pygame.mixer channels: MIDI + original MP3 at ducked volume
+    Millisecond-aligned simultaneous playback for A/B comparison
+```
 
 ---
 
-## 🗂️ Project Structure
+## Supported Instruments
 
-Audio-Instruments-ML/
-│
-├── dataset.py # Data loading + augmentation + mixing
-├── model.py # CNN model (ResNet18)
-├── train.py # Training pipeline
-├── inference.py # Song analysis pipeline
-├── features.py # Audio feature extraction
-├── visualize.py # Visualization (heatmaps)
-├── requirements.txt
-├── README.md
+| Instrument | MIDI Range   | Mode        |
+|------------|--------------|-------------|
+| Piano      | 21 - 108     | Polyphonic  |
+| Guitar     | 40 - 84      | Polyphonic  |
+| Sitar      | 50 - 77      | Monophonic  |
+| Flute      | 60 - 96      | Monophonic  |
+| Violin     | 55 - 103     | Monophonic  |
+| Trumpet    | 58 - 94      | Monophonic  |
 
 ---
 
-## ⚙️ Installation
+## Installation
 
 ```bash
 pip install -r requirements.txt
-🏋️ Training
-python train.py
-Training Techniques Used
-🔁 Audio mixing (multi-instrument simulation)
-🎚️ Label smoothing
-🔊 Gain + noise augmentation
-⚖️ Class-balanced sampling
-🎧 Inference (Analyze a Song)
-python inference.py
+pip install demucs
+```
 
-Modify inside file:
+Requires Python 3.10+. Demucs will download the `htdemucs` model weights on first run (~320MB).
 
-AUDIO_PATH = "test.mp3"
-📊 Output Format
-[
-  {
-    "time": 0.0,
-    "instruments": ["Acoustic_Guitar"]
-  }
-]
-📈 Visualization
-python visualize.py
+---
 
-Outputs:
+## Usage
 
-Instrument timeline heatmap
-Activity over time
-🧠 Important Insight
+### Full pipeline (recommended)
 
-This model performs timbre-based classification, not exact instrument detection.
+```bash
+python prepare_for_llm.py --audio song.mp3 --output song.json --instrument Piano
+python expert_arranger.py --input song.json --audio song.mp3 --output song_arranged.json --instrument Piano
+python to_midi.py --input song_arranged.json --output song.mid --instrument Piano
+python play_audio.py --input song.mid --backing song.mp3 --vol 0.2
+```
 
-That means:
+### Skip vocal separation (if already separated or no vocals)
 
-Real Sound	Model Output
-Harmonium	Accordion
-Bright strings	Ukulele
-Guitar + effects	Acoustic_Guitar
+```bash
+python prepare_for_llm.py --audio song.mp3 --output song.json --instrument Guitar --skip-demucs
+```
 
-It predicts the closest known sound profile.
+### Keep the separated stem files
 
-📊 Results
-Validation F1 Score: ~0.94
-Stable temporal predictions
-Improved performance on real songs via data mixing
-⚠️ Limitations
-Trained on isolated instrument dataset
-Confusion between similar instruments (e.g., guitar vs ukulele)
-Does not perform full music transcription
-🔮 Future Improvements
-Train on real multi-instrument datasets
-Improve instrument separation
-Add pitch & chord detection
-Build full audio understanding pipeline
-💡 Why This Project Matters
+```bash
+python prepare_for_llm.py --audio song.mp3 --output song.json --instrument Piano --keep-stems
+```
 
-Most ML projects stop at classification.
+### Reuse an existing extraction for a different instrument
 
-This project builds:
+Once `prepare_for_llm.py` has run and produced `song.json`, you can re-arrange for any instrument without re-running Demucs or Basic Pitch:
 
-Audio → Structured Intelligence → Temporal Understanding
+```bash
+python expert_arranger.py --input song.json --audio song.mp3 --output song_guitar.json --instrument Guitar
+python to_midi.py --input song_guitar.json --output song_guitar.mid --instrument Guitar
+python play_audio.py --input song_guitar.mid --backing song.mp3 --vol 0.2
+```
 
-Applications:
+---
 
-Music recommendation systems
-Audio search engines
-AI music analysis tools
-👨‍💻 Author
+## Project Structure
+
+```
+MelodAI/
+├── prepare_for_llm.py     Stage 0+1: Demucs, Basic Pitch, key detection
+├── expert_arranger.py     Stage 2: Full arrangement brain
+├── to_midi.py             Stage 3: Expressive MIDI generation
+├── play_audio.py          Stage 4: Synchronized playback
+├── features.py            Librosa feature extraction suite
+├── inference.py           Sliding window PyTorch classifier
+├── model.py               CNN model definition (ResNet18)
+├── dataset.py             Dataset loader and label mappings
+├── train.py               Model training script
+├── transcribe.py          Legacy transcription helper
+├── to_sheet.py            Sheet music export (MusicXML)
+├── player.html            Browser-based MIDI player UI
+├── checkpoints/           Trained model weights
+├── midi_outputs/          Archived MIDI outputs by version
+│   ├── v1/
+│   ├── v2/
+│   └── v3/
+└── requirements.txt
+```
+
+---
+
+## Academic References
+
+- Tymoczko, D. (2006). *The Geometry of Music.* — Voice leading minimization, contrary motion, parallel motion correction.
+- Lerdahl, F. (2001). *Tonal Pitch Space.* — Tension-relaxation hierarchy, density budget shaping.
+- Huron, D. (2006). *Sweet Anticipation.* — Stepwise motion preference, post-leap reversal, melodic arch.
+- Narmour, E. (1990). *The Analysis and Cognition of Basic Melodic Structures.* — Implication-realization model.
+- Todd, N. (1992). *The Dynamics of Dynamics.* — Phrase-end ritardando, expressive timing.
+- Pearce, M. & Wiggins, G. (2006). *Expectation in Melody.* — Interval probability weighting.
+
+---
+
+## Author
 
 Dhruva M
-```
